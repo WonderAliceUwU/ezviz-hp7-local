@@ -262,6 +262,7 @@ the doorbell.
 | `dns` | `1.1.1.1` | DNS used to find EZVIZ, bypassing your router |
 | `lbs_port`, `das_port` | 8666, 8820 | Ports the doorbell connects to; don't change them |
 | `media_port` | 0 (off) | Voice link from the outdoor station; 8850 recommended |
+| `alarm_port` | 0 (off) | In `local` mode, tell the panel this host is its alarm center (7400) and record what it sends there (experimental) |
 | `control_port` | 8830 | Local API, on 127.0.0.1 only; 0 turns it off |
 | `mqtt` | off | `host`, `port`, `username`, `password`, `prefix` (default `homeassistant`), `language` (`en`/`es`) |
 
@@ -274,6 +275,7 @@ Files in `data/`:
 | `welcome.json` | What EZVIZ said, to say it again in local mode (private) |
 | `messages.jsonl` | Log of every message, both ways (private, rotates at 20 MB) |
 | `media/` | Recordings of voice links not opened by `talk` |
+| `alarm/` | What the panel sends to its alarm center, with `alarm_port` set |
 
 ## Control port
 
@@ -298,8 +300,10 @@ echo '{"op": "unlock", "lock": 2}' | nc -q 9 127.0.0.1 8830
 ## Privacy and security
 
 - In `local` mode the doorbell's login, messages, events and voice stay at
-  home. The panel still has internet access, though. For full privacy, block its
-  internet in your router once you are in `local` mode.
+  home. The server also turns off the panel's log upload to EZVIZ and points its
+  connectivity check (and, with `alarm_port`, its alarm center) at itself. The
+  panel still has internet access, though. For full privacy, block its internet
+  in your router once you are in `local` mode.
 - `data/` holds the doorbell's keys: keep it private and out of backups you share.
 - The control port listens on 127.0.0.1 only. The voice port (8850) is open to
   your LAN, as the station has to reach it.
@@ -322,8 +326,8 @@ echo '{"op": "unlock", "lock": 2}' | nc -q 9 127.0.0.1 8830
 ## Roadmap
 
 - Confirm and calibrate the ring sensor with a real ring in local mode.
-- Point the EZVIZ addresses the panel still gets (logs, alarm center) at this
-  server, and record what the alarm center receives.
+- Understand what the panel sends to its alarm center (`alarm_port`) and turn
+  it into events, likely including the ring.
 - Let the ezviz_hp7 integration take the video key from this server, so it
   needs no EZVIZ account.
 - Serve the video from this server, so no other integration is needed.

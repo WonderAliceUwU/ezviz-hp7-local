@@ -712,3 +712,48 @@ async def test_talk_stays_at_home(tmp_path):
         assert home._capture.handler is None and home._talk_reply is None  # ready for the next call
     finally:
         await home.stop()
+
+
+def test_welcome_keeps_the_panel_at_home():
+    from hp7cloud.server import at_home
+    general = json.dumps({"DCLOG": {"Addr": "log.example", "Enable": 1, "Port": 443},
+                          "IcmpIp": {"addrList": [{"addr": "203.0.113.1"}], "enable": 1},
+                          "NTP": {"Addr": "pool.example"}}).encode() + b"\0"
+    changed = at_home("1100/1", general, "192.168.1.2")
+    data = json.loads(changed.rstrip(b"\0"))
+    assert changed.endswith(b"\0") and data["DCLOG"]["Enable"] == 0
+    assert data["IcmpIp"]["addrList"] == [{"addr": "192.168.1.2"}] and data["NTP"] == {"Addr": "pool.example"}
+    alarms = b'{"AlarmCenter":{"Addr":"alarm.example","Interval":60,"Port":7400}}'
+    assert at_home("2000/1", alarms, "192.168.1.2") == alarms  # no alarm port: left alone
+    assert json.loads(at_home("2000/1", alarms, "192.168.1.2", 7400))["AlarmCenter"] == {
+        "Addr": "192.168.1.2", "Interval": 60, "Port": 7400}
+    assert at_home("3000/1", b"<xml/>", "192.168.1.2") == b"<xml/>"
+
+
+async def test_local_welcome_points_the_alarm_center_home(tmp_path):
+    home = Server(Config(SERIAL, CODE, "127.0.0.1", "local", tmp_path / "home", "127.0.0.1", port(),
+                         lbs_port=port(), das_port=port(), control_port=0, alarm_port=port()))
+    await home.start()
+    try:
+        home.store.keep_value("2000/1", {"topic": f"/{SERIAL}/2000/1", "meta": {"CmdVer": "1.0"},
+                                         "body": b'{"AlarmCenter":{"Addr":"alarm.example","Port":7400}}'.hex()})
+        bell = Doorbell(home, exchange=True)
+        await bell.login()
+        assert await bell.connect() == 0
+        message = await bell.subscribe()
+        while message.topic != f"/{SERIAL}/2000/1":
+            message = await bell.receive()
+        center = json.loads(message.body)["AlarmCenter"]
+        assert center == {"Addr": "127.0.0.1", "Port": home.config.alarm_port}
+        _, writer = await asyncio.open_connection("127.0.0.1", center["Port"])
+        writer.write(b"alarm!")
+        await writer.drain()
+        writer.close()
+        for _ in range(50):
+            files = list((tmp_path / "home" / "alarm").glob("*.bin"))
+            if files:
+                break
+            await asyncio.sleep(0.02)
+        assert files[0].read_bytes() == b"alarm!"
+    finally:
+        await home.stop()

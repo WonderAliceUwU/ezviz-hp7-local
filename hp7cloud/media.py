@@ -48,8 +48,9 @@ def read_packets(pending: bytes):
 
 
 class Capture:
-    def __init__(self, folder: Path, port: int, play: Path | None = None, echo: bool = False) -> None:
-        self.folder, self.port, self.play, self.echo = folder / "media", port, play, echo
+    def __init__(self, folder: Path, port: int, play: Path | None = None, echo: bool = False,
+                 name: str = "media") -> None:
+        self.folder, self.port, self.play, self.echo, self.name = folder / name, port, play, echo, name
         self._listener: asyncio.Server | None = None
         # A talk session waiting for the station: it takes the next link instead of the recorder.
         self.handler = None
@@ -57,7 +58,7 @@ class Capture:
     async def start(self) -> None:
         self.folder.mkdir(exist_ok=True)
         self._listener = await asyncio.start_server(self._take, "0.0.0.0", self.port)
-        _LOGGER.info("media capture listening on %d", self.port)
+        _LOGGER.info("%s capture listening on %d", self.name, self.port)
 
     async def stop(self) -> None:
         if self._listener:
@@ -75,7 +76,7 @@ class Capture:
             return
         name = self.folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{peer}.bin"
         got = b""
-        _LOGGER.info("media: connection from %s", peer)
+        _LOGGER.info("%s: connection from %s", self.name, peer)
         # Like EZVIZ's relay: one frame to the speaker for each frame from the microphone.
         playing = list(adts_frames(self.play.read_bytes())) if self.play and self.play.exists() else []
         silence = playing[-1] if playing else b""
@@ -97,7 +98,7 @@ class Capture:
                         writer.write(audio_packet(playing[lead] if 0 <= lead < len(playing) - 1 else silence))
                     pending = pending[4 + size :]
                 if not got:
-                    _LOGGER.info("media: first bytes %s", chunk[:48].hex())
+                    _LOGGER.info("%s: first bytes %s", self.name, chunk[:48].hex())
                     if self.echo and chunk[:2] == b"$\x01":  # experiment: hand the hello back
                         size = int.from_bytes(chunk[2:4], "big")
                         writer.write(chunk[: 4 + size])
@@ -108,5 +109,5 @@ class Capture:
             if playing:
                 _LOGGER.info("media: answered %d microphone frames", heard)
             name.write_bytes(got)
-            _LOGGER.info("media: %d bytes from %s kept in %s", len(got), peer, name.name)
+            _LOGGER.info("%s: %d bytes from %s kept in %s", self.name, len(got), peer, name.name)
             writer.close()

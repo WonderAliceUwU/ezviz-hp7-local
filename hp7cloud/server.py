@@ -67,6 +67,7 @@ class Config:
     media_port: int = 0  # voice: the station opens its audio link here (0 = off; 8850 in the example)
     media_play: str = ""  # experiment: AAC (ADTS) file in the data folder to play into the link
     media_echo: bool = False  # experiment: hand the station's hello back
+    alarm_port: int = 0  # local mode: the panel's alarm center is this host; what arrives is recorded (0 = off)
     mqtt: dict | None = None  # {"host", "port", "username", "password", "prefix", "language"}: Home Assistant device
 
     def __post_init__(self) -> None:
@@ -243,6 +244,7 @@ class Server:
                          **config.mqtt) if config.mqtt else None
         self._capture = Capture(config.data, config.media_port, config.data / config.media_play if config.media_play else None,
                                 config.media_echo) if config.media_port else None
+        self._alarms = Capture(config.data, config.alarm_port, name="alarm") if config.alarm_port else None
 
     async def start(self) -> None:
         for handler, port in ((self._lbs, self.config.lbs_port), (self._das, self.config.das_port)):
@@ -250,8 +252,9 @@ class Server:
         if self.config.control_port:
             self._listeners.append(await asyncio.start_server(
                 self._guard(self._control), "127.0.0.1", self.config.control_port))
-        if self._capture:
-            await self._capture.start()
+        for capture in (self._capture, self._alarms):
+            if capture:
+                await capture.start()
         if self.home:
             await self.home.start()
         _LOGGER.info("mode %s, listening on %d and %d", self.config.mode, self.config.lbs_port, self.config.das_port)
@@ -259,8 +262,9 @@ class Server:
     async def stop(self) -> None:
         for listener in self._listeners:
             listener.close()
-        if self._capture:
-            await self._capture.stop()
+        for capture in (self._capture, self._alarms):
+            if capture:
+                await capture.stop()
         if self.home:
             await self.home.stop()
         for writer in list(self._writers):
@@ -879,8 +883,9 @@ class Server:
                     saved = {} if "welcome" in self.config.skip else self.store.load_welcome()
                     for name in WELCOME:
                         if name in saved:
-                            writer.write(p.replay(f"/{serial}/{name}", session.key, saved[name]["meta"],
-                                                  bytes.fromhex(saved[name]["body"])))
+                            body = at_home(name, bytes.fromhex(saved[name]["body"]), self.config.address,
+                                           self.config.alarm_port)
+                            writer.write(p.replay(f"/{serial}/{name}", session.key, saved[name]["meta"], body))
                     _LOGGER.info("sent %d welcome messages", sum(name in saved for name in WELCOME))
                     writer.write(p.publish(f"/{serial}/1000/1", session.key, 0,
                                            json.dumps({"KeepAlive": {"Interval": KEEPALIVE}}), "2.0"))
@@ -951,6 +956,29 @@ class Server:
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("could not read a message from the %s: %s", sender, err)
             return None
+
+
+def at_home(name: str, body: bytes, address: str, alarm_port: int = 0) -> bytes:
+    """A welcome message for local mode: nothing in it should send the panel back to EZVIZ.
+
+    1100/1 turns the log upload off and makes the connectivity ping go to this host;
+    2000/1 names this host as the alarm center when ``alarm_port`` is set.
+    """
+    if name not in ("1100/1", "2000/1"):
+        return body
+    end = body[len(body.rstrip(b"\0")):]
+    try:
+        data = json.loads(body.rstrip(b"\0"))
+    except ValueError:
+        return body
+    if name == "1100/1":
+        if isinstance(data.get("DCLOG"), dict):
+            data["DCLOG"]["Enable"] = 0
+        if isinstance(data.get("IcmpIp"), dict):
+            data["IcmpIp"]["addrList"] = [{"addr": address}]
+    elif alarm_port and isinstance(data.get("AlarmCenter"), dict):
+        data["AlarmCenter"].update(Addr=address, Port=alarm_port)
+    return json.dumps(data, separators=(",", ":")).encode() + end
 
 
 def question(name: str, message: p.Message) -> str:
