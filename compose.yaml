@@ -1,0 +1,12 @@
+services:
+  local-ezviz:
+    image: ghcr.io/wonderaliceuwu/local-ezviz:latest
+    # build: .            # or build it yourself from this folder
+    container_name: local-ezviz
+    restart: unless-stopped
+    network_mode: host # the doorbell must reach ports 8666, 8820 and 8850
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./data:/data

@@ -1,0 +1,14 @@
+{
+  "serial": "BC0000000",
+  "code": "ABCDEF",
+  "address": "192.168.1.10",
+  "mode": "bridge",
+  "media_port": 8850,
+  "mqtt": {
+    "host": "127.0.0.1",
+    "port": 1883,
+    "username": "",
+    "password": "",
+    "language": "en"
+  }
+}

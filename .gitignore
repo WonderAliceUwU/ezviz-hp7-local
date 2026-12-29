@@ -1,0 +1,5 @@
+# Private: device code, learned keys and captured messages
+data/
+__pycache__/
+.pytest_cache/
+.venv/
