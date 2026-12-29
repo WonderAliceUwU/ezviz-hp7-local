@@ -24,6 +24,9 @@ jobs:
   image:
     needs: test
     runs-on: ubuntu-latest
+    env:
+      # Docker Hub too, once the repository has these secrets (an access token, not the password)
+      HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -33,10 +36,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - if: env.HUB_USER != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/wonderaliceuwu/local-ezviz
+          images: |
+            ghcr.io/wonderaliceuwu/local-ezviz
+            name=docker.io/wonderalice/ezviz-doorbell-server,enable=${{ env.HUB_USER != '' }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}

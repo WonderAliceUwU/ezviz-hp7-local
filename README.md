@@ -103,7 +103,7 @@ docker compose logs -f
 It uses host networking, because the doorbell has to reach it directly.
 
 On **TrueNAS SCALE** (Apps → Discover → Custom App), use the image
-`ghcr.io/wonderaliceuwu/local-ezviz:latest`, enable *host network*, and mount a
+`ghcr.io/wonderaliceuwu/local-ezviz:latest` (or `wonderalice/ezviz-doorbell-server` on Docker Hub), enable *host network*, and mount a
 dataset folder at `/data`.
 
 Without Docker: `pip install -r requirements.txt && python -m hp7cloud data/config.json`.
@@ -342,7 +342,8 @@ python -m pytest -q
 ```
 
 The tests simulate the doorbell and EZVIZ. Every push to `main` runs them and
-publishes the image to `ghcr.io/wonderaliceuwu/local-ezviz`.
+publishes the image to `ghcr.io/wonderaliceuwu/local-ezviz` and Docker Hub
+(`wonderalice/ezviz-doorbell-server`).
 
 ## Credits
 
