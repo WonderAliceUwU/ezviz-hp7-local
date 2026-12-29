@@ -25,6 +25,7 @@ from pathlib import Path
 from . import ecdh
 from .home import Home
 from .media import Capture, audio_packet, read_packets
+from .video import Video
 from . import protocol as p
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,6 +69,9 @@ class Config:
     media_play: str = ""  # experiment: AAC (ADTS) file in the data folder to play into the link
     media_echo: bool = False  # experiment: hand the station's hello back
     alarm_port: int = 0  # local mode: the panel's alarm center is this host; what arrives is recorded (0 = off)
+    video_port: int = 0  # live video from the panel as MPEG-PS, no EZVIZ account needed (0 = off)
+    video_sub: bool = False  # the panel's low-resolution stream instead of the main one
+    station: str = ""  # outdoor station serial; learned from the panel's messages when empty
     mqtt: dict | None = None  # {"host", "port", "username", "password", "prefix", "language"}: Home Assistant device
 
     def __post_init__(self) -> None:
@@ -245,6 +249,11 @@ class Server:
         self._capture = Capture(config.data, config.media_port, config.data / config.media_play if config.media_play else None,
                                 config.media_echo) if config.media_port else None
         self._alarms = Capture(config.data, config.alarm_port, name="alarm") if config.alarm_port else None
+        saved = self.store.load_welcome()
+        self.station = config.station or saved.get("station") or self._station_from_records()
+        self.panel_address: str | None = saved.get("panel_address")
+        self._video = Video(config.video_port, lambda: (self.panel_address, self.station, self.store.load_session()),
+                            config.video_sub) if config.video_port else None
 
     async def start(self) -> None:
         for handler, port in ((self._lbs, self.config.lbs_port), (self._das, self.config.das_port)):
@@ -252,7 +261,7 @@ class Server:
         if self.config.control_port:
             self._listeners.append(await asyncio.start_server(
                 self._guard(self._control), "127.0.0.1", self.config.control_port))
-        for capture in (self._capture, self._alarms):
+        for capture in (self._capture, self._alarms, self._video):
             if capture:
                 await capture.start()
         if self.home:
@@ -262,7 +271,7 @@ class Server:
     async def stop(self) -> None:
         for listener in self._listeners:
             listener.close()
-        for capture in (self._capture, self._alarms):
+        for capture in (self._capture, self._alarms, self._video):
             if capture:
                 await capture.stop()
         if self.home:
@@ -549,6 +558,10 @@ class Server:
         kind = "local" if session.target is None else "bridge"
         self.connected = kind
         self._device = (writer, session.key)
+        address = writer.get_extra_info("peername")[0]
+        if address != self.panel_address:
+            self.panel_address = address
+            self.store.keep_value("panel_address", address)
         if self.home:
             self.home.set_link(kind)
         _LOGGER.info("doorbell online (%s)", kind)
@@ -626,6 +639,19 @@ class Server:
         if last:
             self.store.keep_value("unlock", {"topic": last["topic"], "meta": last["meta"],
                                              "body": last["text"].encode().hex()})
+
+    def _station_from_records(self) -> str | None:
+        """The outdoor station's serial, from what the panel said before this version."""
+        try:
+            with self.store.log.open() as file:
+                for line in file:
+                    if "childdevid" in line:
+                        found = re.search(r'"childdevid":\s*"([A-Z0-9]{6,16})"', json.loads(line).get("text", ""))
+                        if found:
+                            return found[1]
+        except (OSError, ValueError):
+            pass
+        return None
 
     def _learn_talk_from_records(self) -> None:
         """Keep the last talk order EZVIZ sent, if it was recorded before this version."""
@@ -942,6 +968,11 @@ class Server:
             self._learn_reply(sender, name, message)
             if sender == "cloud" and message.topic.endswith(UNLOCK):
                 self.store.keep_welcome("unlock", message)
+            if sender == "device" and not self.config.station:
+                found = re.search(rb'"childdevid":\s*"([A-Z0-9]{6,16})"', message.body)
+                if found and found[1].decode() != self.station:
+                    self.station = found[1].decode()
+                    self.store.keep_value("station", self.station)
             if sender == "cloud" and message.topic.endswith(TALK) and re.search(rb'"cmd":\s*13057\b', message.body):
                 self.store.keep_welcome("talk", message)
             if sender == "device" and message.topic.endswith(TALK_REPLY) and self._talk_reply:

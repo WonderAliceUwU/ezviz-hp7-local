@@ -19,7 +19,7 @@ down, the doorbell stops working. This project lets it work at home only.
 
 | Feature | Without EZVIZ | How you use it |
 |---|---|---|
-| Live video | ✅ | [ezviz_hp7](https://github.com/WonderAliceUwU/ezviz_hp7) integration → go2rtc → Home Assistant / Scrypted / Apple Home |
+| Live video | ✅ | Served by this server (`video_port`) → go2rtc → Home Assistant / Scrypted / Apple Home |
 | Open the door / the gate | ✅ | Home Assistant buttons (MQTT) |
 | Events: calls, motion, detections, unlocks | ✅ | Home Assistant event entity and sensors (MQTT) |
 | Two-way voice | ✅ | go2rtc script → Home Assistant card, Apple Home (via Scrypted) |
@@ -31,12 +31,12 @@ down, the doorbell stops working. This project lets it work at home only.
 ```
                  DNS: litedev.eu.ezvizlife.com → this server
  HP7 indoor panel ─────────────────────────────────────────────► local-ezviz (Docker)
-   │  login (TCP 8666), messages (TCP 8820)                        │  │  │
-   │                                                                │  │  └─ MQTT → Home Assistant device
- outdoor station ─── voice (TCP 8850) ─────────────────────────────┘  └─ control port (127.0.0.1:8830)
-                                                                           ▲
- Home Assistant ── ezviz_hp7 integration ── LAN video (panel 9010/9020)   │
- go2rtc ── extras/go2rtc/hp7_talk.py ── your voice ───────────────────────┘
+   │  login (TCP 8666), messages (TCP 8820)                        │  │  │  │
+   │  ◄── LAN video (panel 9010/9020) ─────────────────────────────┘  │  │  └─ MQTT → Home Assistant device
+ outdoor station ─── voice (TCP 8850) ────────────────────────────────┘  └─ control port (127.0.0.1:8830)
+                                                                             ▲
+ go2rtc ◄── video and audio (TCP 8860)                                       │
+ go2rtc ── extras/go2rtc/hp7_talk.py ── your voice ──────────────────────────┘
 ```
 
 1. Your router's DNS sends the doorbell's cloud name to this server.
@@ -53,11 +53,11 @@ down, the doorbell stops working. This project lets it work at home only.
 - The indoor panel's **serial number** (`BC…`, 9 characters) and **verification
   code** (6 capital letters). Both are on the label of the **indoor panel**.
 - A machine on the same network that runs Docker (a NAS, a Raspberry Pi, …),
-  with a fixed address. Ports 8666, 8820 and 8850 must be free.
+  with a fixed address. Ports 8666, 8820, 8850 and 8860 must be free.
 - A router (or DNS server) where you can add your own DNS entries.
 - For Home Assistant: an MQTT broker (Mosquitto) and the MQTT integration.
 - For voice: go2rtc (built into Home Assistant, or standalone) with ffmpeg.
-- For video: the [ezviz_hp7](https://github.com/WonderAliceUwU/ezviz_hp7) integration.
+- For video: go2rtc with ffmpeg (as for voice). No EZVIZ integration is needed.
 
 ## Install
 
@@ -78,6 +78,7 @@ Edit `data/config.json`:
   "address": "192.168.1.10",
   "mode": "bridge",
   "media_port": 8850,
+  "video_port": 8860,
   "mqtt": {"host": "127.0.0.1", "port": 1883, "username": "", "password": "", "language": "en"}
 }
 ```
@@ -198,21 +199,21 @@ automation:
 
 ### Video
 
-The video comes from the panel over your network, through the
-[ezviz_hp7](https://github.com/WonderAliceUwU/ezviz_hp7) integration. In local
-mode the panel keeps opening its LAN video ports because the server hands it
-the same video key EZVIZ used. From there go2rtc can serve it to Home
-Assistant, Scrypted and Apple Home. For example, if the integration's relay
-listens on 8560:
+With `video_port` set (8860 in the example), the server serves the panel's live
+video and audio itself: H.264 720p and AAC 16 kHz, as MPEG-PS over TCP. It opens
+the panel's LAN stream with the video key it keeps, so no EZVIZ account or other
+integration is needed. Each client that connects gets its own stream from the
+next keyframe. Add it to go2rtc:
 
 ```yaml
 # go2rtc.yaml
 streams:
-  doorbell: tcp://127.0.0.1:8560
+  doorbell: ffmpeg:tcp://127.0.0.1:8860#video=copy#audio=aac
 ```
 
-Note: the integration still signs in to EZVIZ's API to read status and fetch
-the video key. Making it take the key from this server is on the roadmap.
+From there Home Assistant (WebRTC Camera card, or the Generic Camera with
+go2rtc's RTSP URL), Scrypted and Apple Home can use `doorbell`. Set
+`"video_sub": true` for the panel's lower-resolution stream.
 
 ### Voice
 
@@ -227,7 +228,7 @@ street's microphone comes back the same way. It never leaves home.
    ```yaml
    streams:
      doorbell_talk:
-       - tcp://127.0.0.1:8560
+       - ffmpeg:tcp://127.0.0.1:8860#video=copy#audio=aac
        - ffmpeg:doorbell_talk#audio=opus
        - exec:python3 /config/hp7_talk.py#backchannel=1#killsignal=15#killtimeout=5
    ```
@@ -262,6 +263,9 @@ the doorbell.
 | `dns` | `1.1.1.1` | DNS used to find EZVIZ, bypassing your router |
 | `lbs_port`, `das_port` | 8666, 8820 | Ports the doorbell connects to; don't change them |
 | `media_port` | 0 (off) | Voice link from the outdoor station; 8850 recommended |
+| `video_port` | 0 (off) | Live video and audio as MPEG-PS over TCP; 8860 recommended |
+| `video_sub` | false | Use the panel's low-resolution stream |
+| `station` | learned | Outdoor station serial; learned from the panel's messages |
 | `alarm_port` | 0 (off) | In `local` mode, tell the panel this host is its alarm center (7400) and record what it sends there (experimental) |
 | `control_port` | 8830 | Local API, on 127.0.0.1 only; 0 turns it off |
 | `mqtt` | off | `host`, `port`, `username`, `password`, `prefix` (default `homeassistant`), `language` (`en`/`es`) |
@@ -328,9 +332,7 @@ echo '{"op": "unlock", "lock": 2}' | nc -q 9 127.0.0.1 8830
 - Confirm and calibrate the ring sensor with a real ring in local mode.
 - Understand what the panel sends to its alarm center (`alarm_port`) and turn
   it into events, likely including the ring.
-- Let the ezviz_hp7 integration take the video key from this server, so it
-  needs no EZVIZ account.
-- Serve the video from this server, so no other integration is needed.
+- Snapshots and recorded clips.
 
 ## Development
 
@@ -347,6 +349,8 @@ publishes the image to `ghcr.io/wonderaliceuwu/local-ezviz`.
 - The HP7's newer login (secp384r1 key exchange, `hp7cloud/ecdh.py`) follows the
   layout worked out in
   [Rinascimento-Digitale/ezviz-rs2-local](https://github.com/Rinascimento-Digitale/ezviz-rs2-local) (MIT).
-- Video in Home Assistant: [ezviz_hp7](https://github.com/WonderAliceUwU/ezviz_hp7).
+- The HP7's LAN video protocol (`hp7cloud/video.py`) was worked out by
+  [albrzmr](https://github.com/albrzmr/ezviz_hp7) and vendored in
+  [ezviz_hp7](https://github.com/Bobsilvio/ezviz_hp7) (MIT); this is a smaller asyncio version.
 
 License: Apache 2.0.
