@@ -45,7 +45,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: |
-            ghcr.io/wonderaliceuwu/local-ezviz
+            ghcr.io/wonderaliceuwu/ezviz-hp7-local
             name=docker.io/wonderalice/ezviz-doorbell-server,enable=${{ env.HUB_USER != '' }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Microphone from go2rtc -> the HP7 outdoor speaker, through hp7-local-cloud. Nothing leaves home.
+"""Microphone from go2rtc -> the HP7 outdoor speaker, through ezviz-hp7-local. Nothing leaves home.
 
 go2rtc starts it as a two-way audio source and writes the microphone to stdin
 (G.711 A-law, 8 kHz):
@@ -98,7 +98,7 @@ def microphone(enc: subprocess.Popen) -> None:
 
 
 class Call:
-    """One call with the street through hp7-local-cloud's control port."""
+    """One call with the street through ezviz-hp7-local's control port."""
 
     def __init__(self) -> None:
         self.sock = socket.create_connection(CONTROL, 3)

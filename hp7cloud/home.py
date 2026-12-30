@@ -120,7 +120,7 @@ class Home:
     def discovery(self) -> dict[str, dict]:
         n = self.names
         device = {"identifiers": [f"hp7cloud_{self.serial}"], "name": n["device"],
-                  "manufacturer": "EZVIZ", "model": "HP7 (hp7-local-cloud)"}
+                  "manufacturer": "EZVIZ", "model": "HP7 (ezviz-hp7-local)"}
         common = {"availability_topic": f"{self.base}/status", "device": device}
         uid = f"hp7cloud_{self.serial}"
         return {
