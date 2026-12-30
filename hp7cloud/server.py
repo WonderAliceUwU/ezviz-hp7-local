@@ -304,6 +304,9 @@ class Server:
     async def _lbs(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         async with asyncio.timeout(DIALOG_TIMEOUT):
             first, body, raw = await read_frame(reader)
+            if first >> 4 == p.PINGREQ and self.config.mode == "local":
+                await self._lbs_pings(reader, writer)  # the panel checks every few minutes that we are there
+                return
             _LOGGER.info("LBS: call from %s, command %d", writer.get_extra_info("peername")[0], first >> 4)
             ours = self._is_ours(first >> 4, body)
             if self.config.mode != "local":
@@ -320,6 +323,19 @@ class Server:
                 _LOGGER.warning("ignoring a device that is not ours")
                 return
             await self._lbs_local(reader, writer, first, body)
+
+    @staticmethod
+    async def _lbs_pings(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Answer the panel's LBS keep-alive pings (MQTT PINGREQ) until it hangs up."""
+        while True:
+            writer.write(p.frame(p.PINGRESP, b""))
+            await writer.drain()
+            try:
+                first, _, _ = await asyncio.wait_for(read_frame(reader), DIALOG_TIMEOUT - 5)
+            except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
+                return  # the panel hung up or stays quiet: it calls again later
+            if first >> 4 != p.PINGREQ:
+                return
 
     def _is_ours(self, command: int, body: bytes) -> bool:
         try:
@@ -947,7 +963,8 @@ class Server:
                             meta = reply["meta"]
                             if meta.get("Seq"):  # numbered answers take the question's number
                                 meta = meta | {"Seq": message.meta["Seq"]}
-                            writer.write(p.replay(reply["topic"], session.key, meta, bytes.fromhex(reply["body"])))
+                            body = at_home("reply:" + asked, bytes.fromhex(reply["body"]), self.config.address)
+                            writer.write(p.replay(reply["topic"], session.key, meta, body))
                     if message and message.topic.endswith("/%d/%d" % TIME_QUERY):
                         writer.write(p.publish(
                             f"/{serial}/%d/%d" % TIME_ANSWER, session.key, int(message.meta.get("Seq") or 0),
@@ -1007,9 +1024,10 @@ def at_home(name: str, body: bytes, address: str, alarm_port: int = 0) -> bytes:
     """A welcome message for local mode: nothing in it should send the panel back to EZVIZ.
 
     1100/1 turns the log upload off and makes the connectivity ping go to this host;
-    2000/1 names this host as the alarm center when ``alarm_port`` is set.
+    2000/1 names this host as the alarm center when ``alarm_port`` is set; the answers
+    to 1100/10381 (relay servers) and DeviceAuth/QueryToken (API host) name this host.
     """
-    if name not in ("1100/1", "2000/1"):
+    if name not in ("1100/1", "2000/1", "reply:1100/10381") and not name.endswith("DeviceAuth/QueryToken"):
         return body
     end = body[len(body.rstrip(b"\0")):]
     try:
@@ -1021,8 +1039,14 @@ def at_home(name: str, body: bytes, address: str, alarm_port: int = 0) -> bytes:
             data["DCLOG"]["Enable"] = 0
         if isinstance(data.get("IcmpIp"), dict):
             data["IcmpIp"]["addrList"] = [{"addr": address}]
-    elif alarm_port and isinstance(data.get("AlarmCenter"), dict):
-        data["AlarmCenter"].update(Addr=address, Port=alarm_port)
+    elif name == "2000/1":
+        if alarm_port and isinstance(data.get("AlarmCenter"), dict):
+            data["AlarmCenter"].update(Addr=address, Port=alarm_port)
+    elif name == "reply:1100/10381":
+        for server in data.get("ServerInfo") or []:
+            server["Addr"] = address
+    elif isinstance(data.get("data"), dict) and "host" in data["data"]:
+        data["data"]["host"] = address
     return json.dumps(data, separators=(",", ":")).encode() + end
 
 

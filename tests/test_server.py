@@ -561,6 +561,16 @@ def test_adts_frames_are_split_and_wrapped():
     assert audio_packet(frame(3)) == b"$\x02\x00\x0e\x41\0\0\0" + frame(3)
 
 
+async def test_lbs_pings_are_answered_at_home(make):
+    home = await make("local", "home")
+    reader, writer = await asyncio.open_connection("127.0.0.1", home.config.lbs_port)
+    for _ in range(2):
+        writer.write(p.frame(p.PINGREQ, b""))
+        await writer.drain()
+        assert await asyncio.wait_for(reader.readexactly(2), 3) == bytes([p.PINGRESP << 4, 0])
+    writer.close()
+
+
 async def test_reboot_through_the_control_port(make):
     home = await make("local", "home")
     assert not (await control(home, {"op": "reboot"}))["ok"]  # not connected
@@ -750,6 +760,16 @@ def test_welcome_keeps_the_panel_at_home():
     assert json.loads(at_home("2000/1", alarms, "192.168.1.2", 7400))["AlarmCenter"] == {
         "Addr": "192.168.1.2", "Interval": 60, "Port": 7400}
     assert at_home("3000/1", b"<xml/>", "192.168.1.2") == b"<xml/>"
+
+
+def test_saved_answers_point_home():
+    from hp7cloud.server import at_home
+    relays = json.dumps({"Result": 0, "ServerInfo": [{"Addr": "203.0.113.1", "Port": 6400}]}).encode()
+    assert json.loads(at_home("reply:1100/10381", relays, "192.168.1.10"))["ServerInfo"][0]["Addr"] == "192.168.1.10"
+    token = json.dumps({"status": 200, "data": {"token": "t", "host": "api.example"}}).encode()
+    name = "reply:/iot/BC0000000/global/0-global/model/service/query/DeviceAuth/QueryToken"
+    assert json.loads(at_home(name, token, "192.168.1.10"))["data"] == {"token": "t", "host": "192.168.1.10"}
+    assert at_home("reply:1100/99", relays, "192.168.1.10") == relays
 
 
 async def test_local_welcome_points_the_alarm_center_home(tmp_path):

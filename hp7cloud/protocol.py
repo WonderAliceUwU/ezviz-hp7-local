@@ -25,7 +25,7 @@ VERSION = b"\x01\x01\x00"
 AUTH_I, AUTH_II, AUTH_III_KNOWN, AUTH_III_NEW, AUTH_IV_KNOWN, AUTH_IV_NEW = 1, 2, 3, 4, 5, 6
 REFRESH_I, REFRESH_II, REFRESH_III, DAS_ASK, DAS_ANSWER = 7, 8, 9, 10, 11
 # MQTT packet types
-CONNECT, PUBLISH, SUBSCRIBE, PINGREQ, DISCONNECT = 1, 3, 8, 12, 14
+CONNECT, PUBLISH, SUBSCRIBE, PINGREQ, PINGRESP, DISCONNECT = 1, 3, 8, 12, 13, 14
 
 # Refresh statuses that ask a device to authenticate from scratch. A CS-T30 plug
 # reacts to 4; the vendor's newer client library names 10 "master key invalid".
