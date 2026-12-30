@@ -1,0 +1,36 @@
+name: Something doesn't work
+description: Report a problem with the server, Home Assistant, video or voice
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Please **don't paste** your serial number, verification code, keys or `data/` files:
+        replace them with `BC0000000`, `ABCDEF` and so on.
+  - type: input
+    id: kit
+    attributes:
+      label: Doorbell kit
+      description: Indoor panel and outdoor station models, and region.
+      placeholder: CS-HP7-R105-1W2TFC + CS-HPD7-R105-1K3, EU
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options: [bridge, local, auto]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Server log
+      description: The relevant lines of `docker compose logs`, with serials hidden.
+      render: text
