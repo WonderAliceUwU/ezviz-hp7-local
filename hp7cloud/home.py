@@ -21,9 +21,9 @@ RING = re.compile(r"call|ring|bell|visitor", re.I)  # alarm types that mean some
 OPENED = re.compile(r"open(lock|gate)", re.I)
 NAMES = {  # what Home Assistant shows; set "language" under "mqtt" in config.json
     "en": {"device": "Doorbell (local)", "door": "Open door", "gate": "Open gate", "events": "Events",
-           "ring": "Ring", "motion": "Motion", "link": "Connection"},
+           "ring": "Ring", "motion": "Motion", "link": "Connection", "reboot": "Restart"},
     "es": {"device": "Portero (local)", "door": "Abrir puerta", "gate": "Abrir cancela", "events": "Avisos",
-           "ring": "Timbre", "motion": "Movimiento", "link": "Conexión"},
+           "ring": "Timbre", "motion": "Movimiento", "link": "Conexión", "reboot": "Reiniciar"},
 }
 
 
@@ -76,10 +76,11 @@ async def read_packet(reader: asyncio.StreamReader) -> tuple[int, bytes]:
 class Home:
     def __init__(self, serial: str, host: str, port: int = 1883, username: str = "", password: str = "",
                  unlock: Callable[[int], Awaitable[dict]] | None = None, prefix: str = "homeassistant",
-                 language: str = "en") -> None:
+                 language: str = "en", reboot: Callable[[], Awaitable[dict]] | None = None) -> None:
         self.serial, self.host, self.port = serial, host, port
         self.names = NAMES.get(language, NAMES["en"])
         self.username, self.password, self.prefix, self._unlock = username, password, prefix, unlock
+        self._reboot = reboot
         self.base = f"hp7cloud/{serial}"
         self._writer: asyncio.StreamWriter | None = None
         self._task: asyncio.Task | None = None
@@ -129,6 +130,9 @@ class Home:
             f"button/{uid}/gate/config": common | {
                 "name": n["gate"], "unique_id": f"{uid}_gate", "icon": "mdi:gate-open",
                 "command_topic": f"{self.base}/unlock/set", "payload_press": "1"},
+            f"button/{uid}/reboot/config": common | {
+                "name": n["reboot"], "unique_id": f"{uid}_reboot", "device_class": "restart",
+                "entity_category": "config", "command_topic": f"{self.base}/reboot/set"},
             f"event/{uid}/events/config": common | {
                 "name": n["events"], "unique_id": f"{uid}_events", "state_topic": f"{self.base}/event",
                 "event_types": ["call", "detected", "alarm", "unlock_answer", "other"]},
@@ -166,6 +170,7 @@ class Home:
             writer.write(publish_packet(f"{self.base}/status", "online", True))
             writer.write(publish_packet(f"{self.base}/link", self.link, True))
             writer.write(subscribe_packet(f"{self.base}/unlock/set"))
+            writer.write(subscribe_packet(f"{self.base}/reboot/set"))
             await writer.drain()
             _LOGGER.info("MQTT: connected, Home Assistant device published")
             ping = asyncio.create_task(self._ping(writer))
@@ -193,3 +198,6 @@ class Home:
         if topic == f"{self.base}/unlock/set" and payload in ("1", "2") and self._unlock:
             answer = await self._unlock(int(payload))
             _LOGGER.info("MQTT: open lock %s -> %s", payload, "ok" if answer.get("ok") else answer.get("error"))
+        elif topic == f"{self.base}/reboot/set" and self._reboot:
+            answer = await self._reboot()
+            _LOGGER.info("MQTT: restart -> %s", "ok" if answer.get("ok") else answer.get("error"))

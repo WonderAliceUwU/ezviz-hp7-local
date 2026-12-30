@@ -561,6 +561,19 @@ def test_adts_frames_are_split_and_wrapped():
     assert audio_packet(frame(3)) == b"$\x02\x00\x0e\x41\0\0\0" + frame(3)
 
 
+async def test_reboot_through_the_control_port(make):
+    home = await make("local", "home")
+    assert not (await control(home, {"op": "reboot"}))["ok"]  # not connected
+    bell = Doorbell(home, exchange=True)
+    await bell.login()
+    assert await bell.connect() == 0
+    await bell.subscribe()
+    assert (await control(home, {"op": "reboot"}))["ok"]
+    while (message := await bell.receive()).topic != f"/{SERIAL}/1100/10369":
+        pass
+    assert b"<SysOp>REBOOT</SysOp>" in message.body and message.meta["CmdVer"] == "2.0"
+
+
 UNLOCK_TOPIC = f"/iot/{SERIAL}/BC0000001/1-Video/model/service/operate/DoorLockMgr/RemoteUnlockReq"
 
 
@@ -630,21 +643,30 @@ async def test_home_assistant_over_mqtt():
                 got.append((body[2:2 + size].decode(), body[2 + size:].decode(), bool(first & 1)))
             elif first >> 4 == 8:
                 writer.write(b"\x90\x03\0\x01\0")
-                writer.write(publish_packet("hp7cloud/S1/unlock/set", "1"))
+                if b"unlock/set" in body:
+                    writer.write(publish_packet("hp7cloud/S1/unlock/set", "1"))
+                if b"reboot/set" in body:
+                    writer.write(publish_packet("hp7cloud/S1/reboot/set", "PRESS"))
 
     async def unlock(lock):
         opened.append(lock)
         return {"ok": True}
 
+    async def reboot():
+        opened.append("reboot")
+        return {"ok": True}
+
     server = await asyncio.start_server(broker, "127.0.0.1", 0)
-    home = Home("S1", "127.0.0.1", server.sockets[0].getsockname()[1], unlock=unlock)
+    home = Home("S1", "127.0.0.1", server.sockets[0].getsockname()[1], unlock=unlock, reboot=reboot)
     await home.start()
     for _ in range(100):
-        if opened:
+        if len(opened) == 2:
             break
         await asyncio.sleep(0.02)
-    assert opened == [1]
+    assert opened == [1, "reboot"]
     topics = {topic for topic, _, retain in got if retain}
+    restart = json.loads(next(c for t, c, _ in got if t == "homeassistant/button/hp7cloud_S1/reboot/config"))
+    assert restart["entity_category"] == "config"  # on the device page, not on dashboards
     assert "homeassistant/button/hp7cloud_S1/door/config" in topics and ("hp7cloud/S1/status", "online", True) in got
     home.set_link("local")
     home.event({"event": "alarm", "type": "intelligentDetection"})

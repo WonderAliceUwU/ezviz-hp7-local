@@ -41,6 +41,7 @@ RETRY_LOGIN = 600.0  # after asking for a full login in vain, leave the doorbell
 WELCOME = ("1100/1", "2000/1", "3000/1", "3999/1", "1000/13433")
 TUNNEL = "/7002/7"  # the panel carries the outdoor station's own messages here
 TIME_QUERY, TIME_ANSWER = (1100, 12319), (1100, 12320)
+REBOOT = "1100/10369"
 UNLOCK = "/operate/DoorLockMgr/RemoteUnlockReq"  # EZVIZ's unlock order, sent to the panel
 UNLOCK_REPLY = "/operate_reply/DoorLockMgr/RemoteUnlockReq"
 TALK = "/7002/20102"  # orders for the outdoor station's media (13057 talk, 13059 hang up)
@@ -245,7 +246,7 @@ class Server:
         self._learn_unlock_from_records()
         self._learn_talk_from_records()
         self.home = Home(config.serial, unlock=lambda lock: self.unlock(lock, "Home Assistant"),
-                         **config.mqtt) if config.mqtt else None
+                         reboot=self.reboot, **config.mqtt) if config.mqtt else None
         self._capture = Capture(config.data, config.media_port, config.data / config.media_play if config.media_play else None,
                                 config.media_echo) if config.media_port else None
         self._alarms = Capture(config.data, config.alarm_port, name="alarm") if config.alarm_port else None
@@ -608,6 +609,17 @@ class Server:
             self._unlock_reply = None
         return {"ok": reply.get("status") == 200, "answer": reply}
 
+    async def reboot(self) -> dict:
+        """Restart the panel with the order EZVIZ uses; it is back in about 40 s."""
+        if self._talk_reply or (self._capture and self._capture.handler):
+            return {"ok": False, "error": "a voice call is in progress"}
+        meta = {"CmdVer": "2.0", "Seq": random.randint(1 << 24, 1 << 30), "isCrypto": 0, "IsCompressed": 0}
+        body = ('<?xml version="1.0" encoding="utf-8"?>\n<Request><OperationCode>ABCDEFG</OperationCode>'
+                "<SysOp>REBOOT</SysOp><Delay>1</Delay></Request>")
+        if not await self.send(REBOOT, meta, body.encode()):
+            return {"ok": False, "error": "doorbell not connected"}
+        return {"ok": True}
+
     def _announce(self, message: p.Message) -> None:
         """Turn what the doorbell reports into events for home software."""
         event = doorbell_event(message)
@@ -796,6 +808,8 @@ class Server:
             ask = json.loads(line)
             if ask.get("op") == "send":
                 answer = {"ok": await self.send(ask["topic"], ask.get("meta") or {}, bytes.fromhex(ask["body"]))}
+            elif ask.get("op") == "reboot":
+                answer = await self.reboot()
             elif ask.get("op") == "unlock":
                 answer = await self.unlock(int(ask.get("lock", 2)), str(ask.get("user", "Home")))
             elif ask.get("op") == "events":

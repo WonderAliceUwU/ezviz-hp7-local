@@ -21,6 +21,7 @@ down, the doorbell stops working. This project lets it work at home only.
 |---|---|---|
 | Live video | ✅ | Served by this server (`video_port`) → go2rtc → Home Assistant / Scrypted / Apple Home |
 | Open the door / the gate | ✅ | Home Assistant buttons (MQTT) |
+| Restart the panel | ✅ | Home Assistant button or control port, no EZVIZ needed |
 | Events: calls, motion, detections, unlocks | ✅ | Home Assistant event entity and sensors (MQTT) |
 | Two-way voice | ✅ | go2rtc script → Home Assistant card, Apple Home (via Scrypted) |
 | Ring sensor | ⚠️ experimental | No real ring has been seen locally yet; the sensor guesses |
@@ -177,6 +178,7 @@ Home Assistant (Settings → Devices → MQTT). Set `"language": "es"` for Spani
 |---|---|
 | `button.doorbell_local_open_door` | Opens the door (lock 2) |
 | `button.doorbell_local_open_gate` | Opens the gate (lock 1) |
+| `button.doorbell_local_restart` | Restarts the panel, back in about 40 s (a configuration entity: shown on the device page, not added to dashboards) |
 | `event.doorbell_local_events` | Every event: `call`, `detected`, `alarm`, `unlock_answer`, `other`, with details |
 | `binary_sensor.doorbell_local_ring` | On for 15 s when someone rings (experimental) |
 | `binary_sensor.doorbell_local_motion` | On for 30 s on motion or detection |
@@ -289,6 +291,7 @@ Files in `data/`:
 |---|---|
 | `{"op": "state"}` | `{"ok": true, "connected": "local"}` |
 | `{"op": "unlock", "lock": 2, "user": "Home"}` | `{"ok": true, "answer": {...}}` (lock 2 = door, 1 = gate) |
+| `{"op": "reboot"}` | `{"ok": true}`; the panel restarts and logs in again in about 40 s |
 | `{"op": "events"}` | `{"ok": true}`, then one JSON line per event while the link is open |
 | `{"op": "talk"}` | `{"ok": true, "session": 3001}`, then audio both ways (below) |
 | `{"op": "send", "topic": "…", "meta": {…}, "body": "hex"}` | Sends a raw message to the doorbell |
